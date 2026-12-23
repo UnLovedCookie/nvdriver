@@ -25,6 +25,24 @@ class Residency(unittest.TestCase):
             self.assertEqual(devices[GPU]["power/runtime_status"], "suspended")
             self.assertIsNone(system["system_SLP_S0_us"])
 
+    def test_per_device_clients(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gpu = root / "proc/driver/nvidia/gpus" / GPU
+            gpu.mkdir(parents=True)
+            (gpu / "information").write_text("Device Minor: \t 2\n")
+            (root / "sys/bus/pci/devices" / GPU / "drm/renderD129").mkdir(parents=True)
+            proc = root / "proc/123"
+            (proc / "fd").mkdir(parents=True)
+            (proc / "comm").write_text("test\n")
+            for i, path in enumerate(("nvidia2", "nvidia2", "nvidia-rs-rmapi-gpu2",
+                                      "nvidiactl", "nvidia0", "nvidia-uvm",
+                                      "dri/renderD128", "dri/renderD129")):
+                (proc / "fd" / str(i)).symlink_to("/dev/" + path)
+            self.assertEqual(list(pm.visible_clients(GPU, root)), [
+                (123, "test", ["/dev/dri/renderD129", "/dev/nvidia-rs-rmapi-gpu2",
+                               "/dev/nvidia2"])])
+
     def test_deltas(self):
         self.assertEqual(pm.delta("17", "17"), 0)
         self.assertEqual(pm.delta("17", "50"), 33)

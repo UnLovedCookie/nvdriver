@@ -41,6 +41,47 @@ def snapshot(bdf, root=Path("/")):
     }
 
 
+def client_nodes(bdf, root):
+    # Control and UVM nodes can be shared by multiple GPUs. Only include
+    # paths attributable to this BDF, including the devnodes service aliases.
+    nodes = set()
+    info = read(root / "proc/driver/nvidia/gpus" / bdf / "information")
+    minor = re.search(r"^Device Minor:\s*(\d+)\s*$", info or "", re.M)
+    if minor:
+        nodes.update((f"/dev/nvidia{minor[1]}", f"/dev/nvidia-rs-rmapi-gpu{minor[1]}"))
+    for node in (root / "sys/bus/pci/devices" / bdf / "drm").glob("*"):
+        if re.fullmatch(r"(card|renderD)\d+", node.name):
+            nodes.add(f"/dev/dri/{node.name}")
+    return nodes
+
+
+def visible_clients(bdf, root=Path("/")):
+    nodes = client_nodes(bdf, root)
+    for proc in (root / "proc").glob("[0-9]*"):
+        try:
+            hits = set()
+            for fd in (proc / "fd").iterdir():
+                try:
+                    target = str(fd.readlink())
+                except OSError:
+                    continue
+                if target in nodes:
+                    hits.add(target)
+            if hits:
+                yield int(proc.name), read(proc / "comm"), sorted(hits)
+        except OSError:
+            continue  # Restricted or exited while sampling.
+
+
+def show_clients(bdf):
+    print("Visible GPU file descriptors (best effort, not PM usage counts):")
+    clients = sorted(visible_clients(bdf))
+    for pid, name, paths in clients:
+        print(pid, ascii(name), *paths)
+    if not clients:
+        print("No matching descriptors visible. Permissions and device aliases may limit coverage.")
+
+
 def delta(before, after):
     try:
         diff = int(after) - int(before)
@@ -89,6 +130,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bdf", help="PCI address including domain, e.g. 0000:01:00.0")
     parser.add_argument("--seconds", type=int, help="sample idle for N seconds instead of waiting for Enter")
+    parser.add_argument("--clients", action="store_true",
+                        help="list visible per-GPU device descriptors at both samples")
     args = parser.parse_args()
     bdf = args.bdf.lower()
     if not re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]", bdf):
@@ -98,6 +141,8 @@ def main():
     try:
         before, initial = snapshot(bdf)
         show(before, initial)
+        if args.clients:
+            show_clients(bdf)
         start = time.monotonic_ns() // 1000
         if args.seconds is None:
             input("Press Enter after idle or manual suspend and resume: ")
@@ -107,6 +152,8 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
     show(after, final)
+    if args.clients:
+        show_clients(bdf)
     key = "power/runtime_suspended_time"
     for label, change in [
         ("GPU runtime suspended ms", delta(before[bdf][key], after[bdf][key])),
