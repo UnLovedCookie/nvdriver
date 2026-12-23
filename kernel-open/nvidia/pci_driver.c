@@ -517,6 +517,9 @@ static int nv_rs_pm_enter_d3hot(struct pci_dev *pdev)
     pci_power_t state;
     int error;
 
+    /* The pre-GSP tensor rate belongs to the session just torn down.
+     * Report unknown until the next probe, even if resume fails. */
+    nv_rs_rmapi_set_tensor_fp32_rate(nv_rs_pdev_gpu_id(pdev), 0);
     pci_clear_master(pdev);
     error = nv_rs_pci_save_state_master_disabled(pdev);
     if (pci_is_enabled(pdev))
