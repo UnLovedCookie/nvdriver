@@ -15,6 +15,10 @@ import subprocess
 import time
 
 
+# Device resume errors can coexist with a successful suspend cycle.
+STATS = ("success", "fail", "failed_resume_noirq", "failed_resume_early", "failed_resume")
+
+
 def read(path):
     try:
         return path.read_text().strip()
@@ -37,7 +41,9 @@ def snapshot(bdf, root=Path("/")):
     return states, {
         "mem_sleep": read(root / "sys/power/mem_sleep"),
         "system_SLP_S0_us": read(root / "sys/devices/system/cpu/cpuidle/low_power_idle_system_residency_us"),
-        "suspend_success": read(root / "sys/power/suspend_stats/success"),
+        "cpu_PKG_C10_us": read(root / "sys/devices/system/cpu/cpuidle/low_power_idle_cpu_residency_us"),
+        **{"suspend_" + name: read(root / "sys/power/suspend_stats" / name)
+           for name in STATS},
     }
 
 
@@ -88,6 +94,11 @@ def delta(before, after):
     except (TypeError, ValueError):
         return None
     return diff if diff >= 0 else None
+
+
+def system_deltas(initial, final):
+    for name in ("system_SLP_S0_us", "cpu_PKG_C10_us", *("suspend_" + s for s in STATS)):
+        yield name, delta(initial[name], final[name])
 
 
 def recent_probes(lines, bdf, start_us):
@@ -157,7 +168,7 @@ def main():
     key = "power/runtime_suspended_time"
     for label, change in [
         ("GPU runtime suspended ms", delta(before[bdf][key], after[bdf][key])),
-        *[(k, delta(initial[k], final[k])) for k in ("system_SLP_S0_us", "suspend_success")],
+        *system_deltas(initial, final),
     ]:
         print(f"{label} delta: {change if change is not None else 'unavailable'}")
     rates = journal_rates(bdf, start)

@@ -43,6 +43,24 @@ class Residency(unittest.TestCase):
                 (123, "test", ["/dev/dri/renderD129", "/dev/nvidia-rs-rmapi-gpu2",
                                "/dev/nvidia2"])])
 
+    def test_resume_errors_with_successful_suspend(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sys/bus/pci/devices" / GPU).mkdir(parents=True)
+            stats = root / "sys/power/suspend_stats"
+            stats.mkdir(parents=True)
+            (stats / "success").write_text("7")
+            (stats / "failed_resume").write_text("3")
+            _, before = pm.snapshot(GPU, root)
+            (stats / "success").write_text("8")
+            (stats / "failed_resume").write_text("5")
+            _, after = pm.snapshot(GPU, root)
+            changes = dict(pm.system_deltas(before, after))
+            self.assertEqual(changes["suspend_success"], 1)
+            self.assertEqual(changes["suspend_failed_resume"], 2)
+            self.assertIsNone(changes["suspend_failed_resume_early"])
+            self.assertIsNone(changes["system_SLP_S0_us"])
+
     def test_deltas(self):
         self.assertEqual(pm.delta("17", "17"), 0)
         self.assertEqual(pm.delta("17", "50"), 33)
