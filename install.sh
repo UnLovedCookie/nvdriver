@@ -613,7 +613,7 @@ if [ "$BIND_DEV_NODES" = "1" ] && command -v systemctl >/dev/null 2>&1; then
 [Unit]
 Description=Bind-mount nvidia_rs character devices onto /dev/nvidia*
 After=systemd-modules-load.service systemd-udev-trigger.service
-Before=docker.service containerd.service nvidia-cdi-refresh.service nvidia-persistenced.service
+Before=docker.service containerd.service nvidia-cdi-refresh.service nvidia-persistenced.service nvidia-powerd.service
 
 [Service]
 Type=oneshot
