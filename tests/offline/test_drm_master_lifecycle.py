@@ -244,7 +244,7 @@ static bool g_next_open_is_live = false;
 
 static int g_open_error; /* of every KMS open while set */
 static bool g_core_lists_gpu, g_core_removing, g_gpu_removing;
-static u32 g_kms_closes;
+static u32 g_kms_closes, g_kms_opens;
 
 static struct mutex nv_rs_kms_lock;
 static bool kms_gpu_removing_locked(u32 gpu_id) {
@@ -268,6 +268,7 @@ static int nv_rs_modeset_query_bound_gpu_caps(u32 gpu_id, void *out) {
 
 static int stub_open_device(u32 gpu_id, void **out_kms) {
     (void)gpu_id;
+    g_kms_opens++;
     if (g_open_error)
         return g_open_error;
     *out_kms = malloc(8);
@@ -535,7 +536,19 @@ static void test_render_node_without_kms_device(void) {
     const int pdev_refs = g_live_pdev.refs;
     struct nv_rs_drm_device *nv_dev;
 
-    g_kms_closes = 0;
+    /* A successful open would pin the display session for the render node's lifetime. */
+    g_core_lists_gpu = true;
+    g_kms_opens = g_kms_closes = 0;
+    assert(!modeset && !g_open_error);
+    assert(nv_rs_drm_register_gpu(GPU_ID, NULL) == 0);
+    nv_dev = find_device(GPU_ID);
+    assert(g_kms_opens == 0);
+    assert(nv_dev && !nv_dev->kms_dev && nv_dev->kms_detached.done);
+    assert(nv_dev->pdev == &g_live_pdev);
+    nv_rs_drm_cb_gpu_remove(GPU_ID);
+    assert(!find_device(GPU_ID) && g_live_pdev.refs == pdev_refs);
+    assert(g_kms_closes == 0);
+
     for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
         g_open_error = errors[i];
 

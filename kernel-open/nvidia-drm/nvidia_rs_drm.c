@@ -7063,7 +7063,14 @@ static int nv_rs_drm_register_gpu(u32 gpu_id, struct pci_dev *fallback_pdev)
 	atomic_set(&nv_dev->master_pid, 0);
 	atomic64_set(&nv_dev->master_start_time, 0);
 
+	/* Stock 580.178.04 nv_drm_dev_load() returns before allocating an NVKMS
+	 * device without DRIVER_MODESET. Opening a display session here can
+	 * keep an idle mobile GPU awake for the lifetime of the render node.
+	 * Keep the existing open path for placeholders and late binds. */
 	nv_dev->gpu_id = gpu_id;
+	if (!modeset && !nv_kms.query_bound_gpu(gpu_id, &nv_dev->caps))
+		goto render_only;
+
 	ret = nv_kms.open_device(gpu_id, &nv_dev->kms_dev);
 	if (ret) {
 		/* Stock's render node does not depend on NVKMS: with modeset=0 nv_drm_dev_load() returns before it allocates
@@ -7074,6 +7081,7 @@ static int nv_rs_drm_register_gpu(u32 gpu_id, struct pci_dev *fallback_pdev)
 			goto err_free;
 		pr_warn("nvidia_rs_drm: no KMS device for gpu_id=0x%x (%d), registering its render node without one\n",
 			gpu_id, ret);
+render_only:
 		nv_dev->kms_dev = NULL;
 		/* no KMS device to detach: the release of a GEM object must not wait for that */
 		complete_all(&nv_dev->kms_detached);
